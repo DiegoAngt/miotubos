@@ -1,6 +1,7 @@
 """Pruebas de identidad entre recortes, curación y conteo sin anotaciones inventadas."""
 
 import csv
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -17,7 +18,8 @@ from common.yolo.counting import (
     mascara_local, predecir_instancias, ventanas,
 )
 from common.yolo.device import seleccionar_dispositivo
-from common.yolo.review import compilar_revision
+from common.yolo.review import compilar_revision, restaurar_revision, verificar_revision
+from common.yolo.annotations import etiquetas_anotacion, leer_instancias, rasterizar_instancia
 from common.yolo.evaluation import evaluar
 
 
@@ -179,6 +181,28 @@ class RevisionTest(unittest.TestCase):
         with (raiz/"revision.csv").open("w",newline="") as f:
             w=csv.DictWriter(f,fieldnames=list(filas[0]));w.writeheader();w.writerows(filas)
 
+    def test_restaura_anotaciones_compartidas_y_preserva_destino_existente(self):
+        with tempfile.TemporaryDirectory() as temp:
+            raiz=Path(temp);origen=raiz/"origen";origen.mkdir()
+            filas=self.crear_lote(origen);self.guardar(origen,filas)
+            (origen/"particion.json").write_text('{}')
+            archivos=[]
+            for fila in filas:
+                n=fila['imagen']
+                archivos.append({'nombre':n,'sha256_imagen':hashlib.sha256((origen/'images'/n).read_bytes()).hexdigest(),
+                    'sha256_anotacion':hashlib.sha256((origen/'labels'/f'{Path(n).stem}.json').read_bytes()).hexdigest()})
+            (origen/'manifest.json').write_text(json.dumps({'imagenes':archivos,
+                'sha256_revision_csv':hashlib.sha256((origen/'revision.csv').read_bytes()).hexdigest()}))
+            salida=restaurar_revision(origen,origen/'images',raiz/'restaurado')
+            self.assertEqual(verificar_revision(salida)['instancias'],3)
+            self.assertEqual((salida/'revision.csv').read_bytes(),(origen/'revision.csv').read_bytes())
+            with self.assertRaisesRegex(ValueError,'Ya existe'):
+                restaurar_revision(origen,origen/'images',salida)
+            Image.new('RGB',(64,64),(123,123,123)).save(origen/'images/0.png')
+            with self.assertRaisesRegex(ValueError,'no coincide'):
+                restaurar_revision(origen,origen/'images',raiz/'incorrecto')
+            self.assertFalse((raiz/'incorrecto').exists())
+
     def test_exporta_portable_sin_rutas_locales(self):
         with tempfile.TemporaryDirectory() as temp:
             raiz=Path(temp);filas=self.crear_lote(raiz);self.guardar(raiz,filas)
@@ -186,6 +210,77 @@ class RevisionTest(unittest.TestCase):
             self.assertNotIn(str(raiz),yaml.read_text())
             self.assertTrue((yaml.parent/"images/test/2.png").exists())
             self.assertTrue(json.loads((yaml.parent/"protocolo.json").read_text())["anotaciones_completas"])
+
+    def test_json_guardado_junto_a_imagen_y_hueco_no_crea_instancia(self):
+        from ultralytics.data.dataset import YOLODataset
+        from ultralytics.cfg import get_cfg
+        with tempfile.TemporaryDirectory() as temp:
+            raiz=Path(temp);filas=self.crear_lote(raiz);self.guardar(raiz,filas)
+            datos=json.loads((raiz/"labels/0.json").read_text())
+            datos["shapes"] += [
+                {"label":"hueco","shape_type":"polygon","group_id":None,
+                 "points":[[5,5],[15,5],[15,15],[5,15]]},
+                {"label":"miotubo","shape_type":"polygon","group_id":None,
+                 "points":[[30,30],[60,30],[60,60],[30,60]]}]
+            (raiz/"images/0.json").write_text(json.dumps(datos))
+            yaml=compilar_revision(raiz)
+            lineas=(yaml.parent/"labels/train/0.txt").read_text().splitlines()
+            self.assertEqual(len(lineas),2)
+            self.assertTrue(all(l.startswith("0 ") for l in lineas))
+            protocolo=json.loads((yaml.parent/"protocolo.json").read_text())
+            self.assertEqual(protocolo["imagenes"][0]["anotacion"],"images/0.json")
+            self.assertEqual(protocolo["imagenes"][0]["huecos"],1)
+            # Cargador real: remuestreo de segmentos, normalización y máscaras.
+            for ratio in (1,4):
+                ds=YOLODataset(img_path=str(yaml.parent/"images/train"),imgsz=64,
+                    augment=False,cache=False,task="segment",
+                    hyp=get_cfg(overrides={"mask_ratio":ratio,"overlap_mask":False}),
+                    data={"names":{0:"miotubo"},"nc":1,"channels":3})
+                muestra=ds[0]
+                self.assertEqual(len(muestra["cls"]),2)
+                mascaras=muestra["masks"].numpy()
+                self.assertEqual(mascaras[0,10//ratio,10//ratio],0)
+                self.assertEqual(mascaras[0,2//ratio,2//ratio],1)
+                self.assertEqual(mascaras[1,44//ratio,44//ratio],1)
+
+    def test_varios_huecos_en_red_ramificada_siguen_siendo_una_instancia(self):
+        from ultralytics.utils.ops import resample_segments
+        from ultralytics.data.utils import polygon2mask
+        with tempfile.TemporaryDirectory() as temp:
+            ruta=Path(temp)/"red.json"
+            formas=[{"label":"miotubo","shape_type":"polygon","points":
+                [[0,0],[63,0],[63,30],[40,30],[40,63],[0,63]]}]
+            for x in (8,22):
+                formas.append({"label":"hueco","shape_type":"polygon","points":
+                    [[x,8],[x+8,8],[x+8,20],[x,20]]})
+            ruta.write_text(json.dumps({"imageWidth":64,"imageHeight":64,"shapes":formas}))
+            lineas,stats=etiquetas_anotacion(ruta,64,64)
+            self.assertEqual(stats,{"instancias":1,"huecos":2})
+            segmento=np.array([float(v) for v in lineas[0].split()[1:]],dtype=np.float32).reshape(-1,2)*64
+            segmento=resample_segments([segmento])[0]
+            mascara=polygon2mask((64,64),[segmento.reshape(-1)])
+            self.assertEqual(mascara[12,12],0)
+            self.assertEqual(mascara[12,26],0)
+            self.assertEqual(mascara[50,20],1)
+            # Los huecos siguen vacíos después de trasladar y recortar el polígono.
+            recortado=(segmento-[5,5]).clip(0,39)
+            mascara=polygon2mask((40,40),[recortado.reshape(-1)])
+            self.assertEqual(mascara[7,7],0)
+            self.assertEqual(mascara[7,21],0)
+
+    def test_rechaza_huecos_sin_padre_ambiguos_y_que_borran_instancia(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ruta=Path(temp)/"a.json"
+            exterior={"label":"miotubo","shape_type":"polygon","points":[[0,0],[40,0],[40,40],[0,40]]}
+            interior={"label":"hueco","shape_type":"polygon","points":[[5,5],[15,5],[15,15],[5,15]]}
+            for formas in ([interior],[exterior,exterior,interior]):
+                ruta.write_text(json.dumps({"imageWidth":64,"imageHeight":64,"shapes":formas}))
+                with self.assertRaisesRegex(ValueError,"exactamente un miotubo"):
+                    leer_instancias(ruta,64,64)
+            igual=dict(exterior,label="hueco")
+            ruta.write_text(json.dumps({"imageWidth":64,"imageHeight":64,"shapes":[exterior,igual]}))
+            with self.assertRaisesRegex(ValueError,"vacía"):
+                etiquetas_anotacion(ruta,64,64)
 
     def test_rechaza_revision_pendiente_y_fuga_de_grupos(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -204,6 +299,33 @@ class RevisionTest(unittest.TestCase):
             (raiz/"images/1.png").write_bytes((raiz/"images/0.png").read_bytes())
             self.guardar(raiz,filas)
             with self.assertRaises(ValueError): compilar_revision(raiz)
+
+    def test_particion_provisional_requiere_opcion_y_no_inventa_grupos(self):
+        with tempfile.TemporaryDirectory() as temp:
+            raiz=Path(temp);filas=self.crear_lote(raiz)
+            for fila in filas: fila["grupo_biologico"]=""
+            self.guardar(raiz,filas)
+            with self.assertRaisesRegex(ValueError,"grupo biológico"):
+                compilar_revision(raiz)
+            yaml=compilar_revision(raiz,particion_por_imagen=True)
+            protocolo=json.loads((yaml.parent/"protocolo.json").read_text())
+            self.assertFalse(protocolo["particion_por_grupo_biologico"])
+            self.assertEqual(protocolo["independencia_biologica"],"no_verificada")
+            self.assertTrue(all(not fila["grupo_biologico"] for fila in protocolo["imagenes"]))
+            self.assertEqual((yaml.parent/"test.txt").read_text(),"2.png\n")
+
+    def test_opcion_provisional_tampoco_permite_fuga_de_grupos_conocidos(self):
+        with tempfile.TemporaryDirectory() as temp:
+            raiz=Path(temp);filas=self.crear_lote(raiz)
+            for fila in filas: fila["grupo_biologico"]="mismo"
+            self.guardar(raiz,filas)
+            with self.assertRaisesRegex(ValueError,"particiones distintas"):
+                compilar_revision(raiz,particion_por_imagen=True)
+            for fila in filas: fila["grupo_biologico"]=""
+            self.guardar(raiz,filas)
+            (raiz/"images/1.png").write_bytes((raiz/"images/0.png").read_bytes())
+            with self.assertRaisesRegex(ValueError,"duplicada"):
+                compilar_revision(raiz,particion_por_imagen=True)
 
 
 class EntrenamientoTest(unittest.TestCase):

@@ -11,10 +11,10 @@ import shutil
 import cv2
 import numpy as np
 from PIL import Image
-from shapely.geometry import Polygon
 
 from ..config import RESULTADOS, VT
 from .data import leer_lista
+from .annotations import etiquetas_anotacion, ruta_anotacion
 
 
 def preparar_revision(destino, limite=20, semilla=42):
@@ -74,7 +74,68 @@ def preparar_revision(destino, limite=20, semilla=42):
     return destino
 
 
-def compilar_revision(carpeta):
+def verificar_revision(carpeta):
+    """Comprueba las anotaciones sin declarar revisiones ni inventar grupos."""
+    carpeta = carpeta.resolve()
+    with (carpeta/"revision.csv").open(newline="", encoding="utf-8-sig") as f:
+        filas = list(csv.DictReader(f))
+    archivos = []
+    for fila in filas:
+        nombre = fila["imagen"]
+        if Path(nombre).name != nombre:
+            raise ValueError("revision.csv debe contener nombres de archivo, sin rutas.")
+        with Image.open(carpeta/"images"/nombre) as imagen:
+            ancho, alto = imagen.size
+        ruta = ruta_anotacion(carpeta, nombre)
+        _, resumen = etiquetas_anotacion(ruta, ancho, alto)
+        archivos.append(dict(imagen=nombre, anotacion=str(ruta.relative_to(carpeta)), **resumen))
+    return {"imagenes": len(archivos),
+            "instancias": sum(a["instancias"] for a in archivos),
+            "huecos": sum(a["huecos"] for a in archivos), "archivos": archivos}
+
+
+def restaurar_revision(anotaciones, origen, destino):
+    """Reconstruye un lote compartido con imágenes originales, sin sobrescribir."""
+    anotaciones, origen, destino = map(lambda p: p.resolve(), (anotaciones, origen, destino))
+    if destino.exists():
+        raise ValueError(f"Ya existe {destino}. Conserva tus cambios o usa otra carpeta --output.")
+    manifiesto = json.loads((anotaciones/"manifest.json").read_text(encoding="utf-8"))
+    revision = anotaciones/"revision.csv"
+    if hashlib.sha256(revision.read_bytes()).hexdigest() != manifiesto["sha256_revision_csv"]:
+        raise ValueError("revision.csv no coincide con el manifiesto compartido.")
+    with revision.open(newline="", encoding="utf-8-sig") as f:
+        nombres = [r["imagen"] for r in csv.DictReader(f)]
+    archivos = manifiesto["imagenes"]
+    if len(nombres) != len(set(nombres)) or sorted(nombres) != sorted(a["nombre"] for a in archivos):
+        raise ValueError("El manifiesto y revision.csv deben contener las mismas imágenes sin duplicados.")
+    # Verificar todos los originales y etiquetas antes de crear el destino.
+    for archivo in archivos:
+        nombre = archivo["nombre"]
+        if Path(nombre).name != nombre:
+            raise ValueError("El manifiesto debe contener nombres de archivo sin rutas.")
+        imagen = origen/nombre
+        etiqueta = anotaciones/"labels"/f"{Path(nombre).stem}.json"
+        if not imagen.is_file():
+            raise ValueError(f"Falta {imagen}. Indica con --images la carpeta vt/images original.")
+        if hashlib.sha256(imagen.read_bytes()).hexdigest() != archivo["sha256_imagen"]:
+            raise ValueError(f"La imagen {nombre} no coincide con la original revisada.")
+        if hashlib.sha256(etiqueta.read_bytes()).hexdigest() != archivo["sha256_anotacion"]:
+            raise ValueError(f"La anotación de {nombre} no coincide con el manifiesto.")
+        with Image.open(imagen) as im:
+            etiquetas_anotacion(etiqueta, *im.size)
+    (destino/"images").mkdir(parents=True)
+    (destino/"labels").mkdir()
+    for archivo in archivos:
+        nombre = archivo["nombre"]
+        shutil.copy2(origen/nombre, destino/"images"/nombre)
+        etiqueta = f"{Path(nombre).stem}.json"
+        shutil.copy2(anotaciones/"labels"/etiqueta, destino/"labels"/etiqueta)
+    for nombre in ("revision.csv", "particion.json", "manifest.json"):
+        shutil.copy2(anotaciones/nombre, destino/nombre)
+    return destino
+
+
+def compilar_revision(carpeta, *, particion_por_imagen=False):
     carpeta = carpeta.resolve()
     with (carpeta/"revision.csv").open(newline="",encoding="utf-8-sig") as f:
         todas = list(csv.DictReader(f))
@@ -90,11 +151,12 @@ def compilar_revision(carpeta):
         if Path(nombre).name != nombre:
             raise ValueError("revision.csv debe contener nombres de archivo, sin rutas.")
         split, grupo = fila["split"].strip(), fila.get("grupo_biologico","").strip()
-        if split not in {"train","val","test"} or not grupo:
+        if split not in {"train","val","test"} or (not grupo and not particion_por_imagen):
             raise ValueError(f"Falta split válido o grupo biológico en {nombre}.")
-        if grupo in grupos and grupos[grupo] != split:
-            raise ValueError(f"El grupo biológico {grupo} aparece en particiones distintas.")
-        grupos[grupo] = split
+        if grupo:
+            if grupo in grupos and grupos[grupo] != split:
+                raise ValueError(f"El grupo biológico {grupo} aparece en particiones distintas.")
+            grupos[grupo] = split
         imagen = carpeta/"images"/nombre
         digest = hashlib.sha256(imagen.read_bytes()).hexdigest()
         if digest in contenidos and contenidos[digest] != split:
@@ -102,42 +164,46 @@ def compilar_revision(carpeta):
         contenidos[digest] = split
         with Image.open(imagen) as im:
             ancho,alto = im.size
-        anotacion = json.loads((carpeta/"labels"/f"{Path(nombre).stem}.json").read_text())
-        if (anotacion["imageWidth"],anotacion["imageHeight"]) != (ancho,alto):
-            raise ValueError(f"Dimensiones incompatibles en las etiquetas de {nombre}.")
-        lineas = []
-        for forma in anotacion["shapes"]:
-            if forma["label"] != "miotubo" or forma["shape_type"] != "polygon" or forma.get("group_id") is not None:
-                raise ValueError(f"Se requiere un polígono independiente por miotubo en {nombre}.")
-            coords = np.asarray(forma["points"],dtype=float)
-            if coords.ndim != 2 or coords.shape[1] != 2 or len(coords) < 3 or not np.isfinite(coords).all():
-                raise ValueError(f"Coordenadas inválidas en {nombre}.")
-            if (coords < 0).any() or (coords > [ancho,alto]).any():
-                raise ValueError(f"Polígono fuera de la imagen {nombre}.")
-            poligono = Polygon(coords)
-            if not poligono.is_valid or poligono.area <= 0:
-                raise ValueError(f"Polígono vacío o con cruces en {nombre}.")
-            normalizadas = coords / [ancho,alto]
-            lineas.append("0 " + " ".join(f"{v:.12g}" for v in normalizadas.flat))
-        listos.append((fila,imagen,lineas,digest))
+        etiquetas = ruta_anotacion(carpeta, nombre)
+        lineas, resumen = etiquetas_anotacion(etiquetas, ancho, alto)
+        detalle = dict(resumen, anotacion=str(etiquetas.relative_to(carpeta)),
+                       sha256_anotacion=hashlib.sha256(etiquetas.read_bytes()).hexdigest())
+        listos.append((fila,imagen,lineas,digest,detalle))
     if {r[0]["split"].strip() for r in listos} != {"train","val","test"}:
-        raise ValueError("Se necesitan imágenes revisadas en train, val y test, con grupos biológicos distintos.")
-    if not any(lineas for fila,_,lineas,_ in listos if fila["split"].strip()=="train"):
+        raise ValueError("Se necesitan imágenes revisadas en train, val y test.")
+    if not any(lineas for fila,_,lineas,_,_ in listos if fila["split"].strip()=="train"):
         raise ValueError("El entrenamiento necesita al menos una instancia anotada.")
     salida = carpeta / f"dataset_{datetime.now():%Y%m%d_%H%M%S_%f}"
     for split in ("train","val","test"):
         (salida/"images"/split).mkdir(parents=True)
         (salida/"labels"/split).mkdir(parents=True)
-    for fila,imagen,lineas,_ in listos:
+    for fila,imagen,lineas,_,_ in listos:
         split = fila["split"].strip()
         shutil.copy2(imagen,salida/"images"/split/imagen.name)
         (salida/"labels"/split/f"{imagen.stem}.txt").write_text("\n".join(lineas)+("\n" if lineas else ""))
     # Sin path absoluto: la carpeta se puede copiar a Windows o Linux con CUDA.
     yaml = salida/"miotubos.yaml"
     yaml.write_text("train: images/train\nval: images/val\ntest: images/test\nnames:\n  0: miotubo\n")
-    (salida/"protocolo.json").write_text(json.dumps({
+    protocolo = {
         "anotaciones_completas":True, "criterio_borde":"contar todos los visibles y marcar los del borde",
-        "particion_por_grupo_biologico":True,
-        "imagenes":[dict(fila,sha256=digest,instancias=len(lineas)) for fila,_,lineas,digest in listos],
-    },indent=2,ensure_ascii=False),encoding="utf-8")
+        "criterio_instancia":"Cada polígono miotubo cuenta como un individuo, incluidas sus ramificaciones.",
+        "huecos":"Fondo dentro de una única instancia; recorrido de contornos con puentes de ida y vuelta.",
+        "tipo_particion":"imagen_provisional" if particion_por_imagen else "grupo_biologico",
+        "particion_por_grupo_biologico":not particion_por_imagen,
+        "independencia_biologica":"no_verificada" if particion_por_imagen else "declarada_en_revision.csv",
+        "imagenes":[dict(fila,sha256=digest,**detalle) for fila,_,_,digest,detalle in listos],
+    }
+    if particion_por_imagen:
+        protocolo["advertencia"] = (
+            "Piloto dividido por imagen; sin metadatos de cultivo, placa o experimento. "
+            "Las métricas no certifican generalización a muestras biológicas independientes.")
+        print(protocolo["advertencia"], flush=True)
+    # Guardar la división exacta y, si existe, el procedimiento que la generó.
+    for split in ("train", "val", "test"):
+        nombres = [fila["imagen"] for fila,_,_,_,_ in listos if fila["split"].strip()==split]
+        (salida/f"{split}.txt").write_text("\n".join(nombres)+"\n", encoding="utf-8")
+    plan = carpeta/"particion.json"
+    if plan.is_file():
+        shutil.copy2(plan, salida/"particion.json")
+    (salida/"protocolo.json").write_text(json.dumps(protocolo,indent=2,ensure_ascii=False),encoding="utf-8")
     return yaml

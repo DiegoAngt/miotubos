@@ -42,6 +42,7 @@ common/            lo que es igual para todos los modelos
     device.py          selección de CUDA, MPS o CPU
 exploration/       scripts sueltos: explore.py (ver una imagen) y baseline.py (Otsu)
 results/           una carpeta por modelo
+annotations/       anotaciones revisadas y particiones compartidas en Git
 data/              datasets YOLO generados (no se sube a git)
 vt/                datos originales (no se sube a git)
 subset_10GB/       imágenes para predicción (no se sube a git)
@@ -127,6 +128,37 @@ garantizado. Si falta VRAM, reduce el lote y reanuda la carpeta de salida.
 NVIDIA el subset para predecir y el lote revisado para entrenar. Los pesos existentes
 sí están en el repositorio. El dataset compilado no contiene rutas absolutas de Mac.
 
+### Continuar en NVIDIA después del pull
+
+Las **20 anotaciones terminadas** están en `annotations/yolo_revision_20/`, junto
+con `revision.csv`, la partición reproducible y los hashes de las imágenes. Son
+57 instancias `miotubo` y 30 polígonos `hueco` que se descuentan como fondo.
+La división es provisional por imagen: 14 train, 3 val y 3 test, semilla 42.
+No se conocen los grupos biológicos de origen.
+
+Se necesita la carpeta original `vt/images/` y PyTorch/torchvision con CUDA
+instalados en el equipo NVIDIA. Desde la raíz del repositorio:
+
+```bash
+git pull
+python -m pip install -r requirements-yolo.txt
+python review_yolo.py restore annotations/yolo_revision_20 --images vt/images --output data/revision_instancias_20_compartida
+python review_yolo.py check data/revision_instancias_20_compartida
+python train_yolo.py yolo --review-dir data/revision_instancias_20_compartida --split-by-image --epochs 50 --device 0 --batch 4 --workers 4 --cache ram --imgsz 1024 --patience 10
+```
+
+`restore` copia las 20 imágenes originales y las etiquetas corregidas a un lote
+local, verifica sus hashes y conserva los originales. No sobrescribe un destino
+existente: si ya lo restauraste, continúa con `check` o elige otro `--output`.
+Para otra ubicación del dataset, cambia `--images`. Si falta VRAM, reduce `--batch`
+a 2 o 1; en Windows puedes usar `--workers 0` si falla la carga paralela.
+
+Los mejores pesos y métricas quedan en una corrida nueva bajo `results/yolo/`.
+Al predecir, pasa ese `weights/best.pt` con `--weights`, porque el valor por
+defecto de `predict_yolo.py` todavía apunta a una corrida anterior. Para evaluar
+redes grandes revisa también `--max-area`: el filtro predeterminado descarta
+máscaras mayores al 25 % del recorte y puede omitir estructuras legítimas.
+
 ### Revisar las instancias antes del nuevo entrenamiento
 
 ```bash
@@ -140,9 +172,13 @@ particiones todavía no garantizan independencia biológica.
 
 1. Corrige los polígonos de `labels/` con un editor compatible con LabelMe. Cada
    polígono con etiqueta `miotubo` debe representar un individuo. Completa todos
-   los miotubos visibles; conserva `group_id` vacío. Una máscara binaria no identifica
-   por sí sola los individuos que se tocan. Revisa cruces y ramificaciones con el
-   responsable biológico antes de marcar la imagen como completa.
+   los miotubos visibles; conserva `group_id` vacío. Cada polígono exterior cuenta
+   como un individuo, incluidas sus ramificaciones. Este es el criterio de anotación
+   acordado para el lote; la conexión visual por sí sola no certifica identidad biológica.
+   Puedes marcar fondo interior con polígonos `hueco`, contenidos completamente
+   dentro de un único `miotubo`. Los huecos se descuentan de su máscara y no crean
+   una segunda clase ni individuos adicionales. Un hueco fuera de las instancias
+   o con más de un posible padre se rechaza.
 2. En `revision.csv`, asigna el grupo biológico real y las particiones `train`,
    `val` y `test`. Un grupo no puede aparecer en más de una partición. Reserva los
    grupos de prueba antes de entrenar y mantén esas imágenes fuera de los ajustes.
@@ -153,19 +189,62 @@ particiones todavía no garantizan independencia biológica.
    de que haya suficientes ejemplos para un modelo confiable.
 
 ```bash
+python review_yolo.py check data/revision_instancias_20
 python review_yolo.py build data/revision_instancias_20
-python train_yolo.py yolo --review-dir data/revision_instancias_20 --epochs 50 --device 0 --batch 8 --workers 4 --cache ram --imgsz 512 --train-tile 512 --tile-overlap 0.5 --patience 10
+python train_yolo.py yolo --review-dir data/revision_instancias_20 --epochs 50 --device 0 --batch 4 --workers 4 --cache ram --imgsz 1024 --patience 10
 ```
 
+Si no existe correspondencia con cultivos, placas o experimentos, se puede
+preparar un piloto provisional por imagen con `--split-by-image`. Ese modo deja
+`grupo_biologico` vacío y registra explícitamente que la independencia biológica
+no está verificada; los nombres de PNG no se interpretan como grupos. Los grupos
+conocidos y las imágenes duplicadas siguen sin poder cruzar particiones.
+
+El lote revisado de 20 imágenes tiene una división provisional fija de 14 para
+entrenamiento, 3 para validación y 3 para prueba (70/15/15, semilla 42). Su selección
+se guarda en `data/revision_instancias_20/particion.json` y en `revision.csv`. No
+permite afirmar generalización a cultivos independientes. Para este piloto:
+
+```bash
+python train_yolo.py yolo --review-dir data/revision_instancias_20 --split-by-image --solo-preparar
+python train_yolo.py yolo --review-dir data/revision_instancias_20 --split-by-image --epochs 50 --device 0 --batch 4 --workers 4 --cache ram --imgsz 1024 --patience 10
+```
+
+El ejemplo parte de los pesos iniciales de COCO (`models/weights/yolo11n-seg.pt`).
+No reutilices pesos de las corridas anteriores para medir la nueva partición:
+algunas imágenes ahora reservadas pudieron formar parte de esos entrenamientos.
+Cada exportación conserva las listas `train.txt`, `val.txt` y `test.txt`.
+
+Si LabelMe guarda los JSON junto a las imágenes en `images/`, el verificador y el
+exportador priorizan esos archivos sobre las copias iniciales de `labels/`. Evita
+mantener dos versiones editadas: continúa corrigiendo los JSON de `images/` cuando
+ya existan allí. El protocolo exportado registra la ruta y el hash de cada JSON
+utilizado. `check` valida las anotaciones sin modificar `revision.csv` ni entrenar.
+
+El TXT de segmentación YOLO no tiene un campo para anillos interiores. Para
+instancias con huecos se rasteriza el exterior, se restan los huecos y se recorren
+los contornos mediante puentes de ida y vuelta, manteniendo una sola fila por
+instancia de clase `0: miotubo`. Antes de exportar se comprueba que ese recorrido
+reconstruya exactamente la máscara rasterizada. El remuestreo y cambio de tamaño
+de Ultralytics pueden variar píxeles del borde, como en cualquier polígono.
+Esta codificación se verifica con el cargador de Ultralytics fijado en
+`requirements-yolo.txt`; otros conversores que reparen polígonos pueden rellenar
+los huecos. Conserva los JSON originales. Se rechazan huecos que dejan la máscara
+vacía o desconectan una instancia en varias componentes.
+
 El entrenamiento vuelve a compilar las anotaciones revisadas en una nueva carpeta
-y emplea recortes nativos de los campos completos. Mantiene las imágenes fuente
+y el ejemplo procesa campos completos a 1024. Mantiene las imágenes fuente
 separadas por grupo. AMP se activa por defecto en CUDA y puede desactivarse con
 `--no-amp`. Los pesos iniciales se pueden elegir con `--weights`; se trata de una
 nueva corrida, no de restaurar el optimizador de una corrida anterior. `test`
 queda reservado: el script selecciona los mejores pesos con `val` y no consulta
 automáticamente el conjunto de prueba.
 
-El mAP de esa validación usa la combinación nativa de recortes de Ultralytics.
+Opcionalmente se puede usar `--imgsz 512 --train-tile 512 --tile-overlap 0.5`.
+El cargador nativo descarta un objeto en un recorte si conserva menos del 10 % del
+área de su caja original: esto puede excluir las redes grandes de este lote. Para
+esas anotaciones, comienza con campos completos. Al activar recortes, el mAP de
+validación usa la combinación nativa de recortes de Ultralytics.
 El conteo de `predict_yolo.py` usa la fusión de máscaras descrita abajo. Para medir
 su error hay que evaluar este mismo flujo con conteos manuales, no deducirlo del mAP.
 

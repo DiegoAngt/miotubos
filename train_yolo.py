@@ -27,6 +27,7 @@ def main():
     parser.add_argument("--train-tile", type=int, help="recortes nativos de Ultralytics sobre imágenes completas revisadas")
     parser.add_argument("--tile-overlap", type=float, default=0.5)
     parser.add_argument("--review-dir", type=Path, help="lote con polígonos y particiones revisados; exporta y entrena imágenes completas")
+    parser.add_argument("--split-by-image", action="store_true", help="piloto provisional sin grupos biológicos; registra que la independencia no está verificada")
     parser.add_argument("--solo-preparar", action="store_true")
     args = parser.parse_args()
     if args.epochs < 1:
@@ -45,9 +46,11 @@ def main():
         parser.error("No existe el archivo de pesos iniciales")
     if args.review_dir and args.modelo != "yolo":
         parser.error("El dataset revisado contiene campos completos: usa el modelo yolo (por ejemplo --imgsz 1024).")
+    if args.split_by_image and not args.review_dir:
+        parser.error("split-by-image requiere --review-dir")
     preparar = preparar_recortes if args.modelo == "yolo_recortes" else preparar_completas
     try:
-        yaml = compilar_revision(args.review_dir) if args.review_dir else preparar()
+        yaml = compilar_revision(args.review_dir, particion_por_imagen=args.split_by_image) if args.review_dir else preparar()
     except ValueError as error:
         parser.error(str(error))
     print("Dataset:", yaml, flush=True)

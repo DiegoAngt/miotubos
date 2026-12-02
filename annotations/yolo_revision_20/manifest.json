@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "imagenes": [
+    {
+      "nombre": "8069302e-4bbba11f-35de-40fd-b133-6da58bccb122_A3_04_04_Best.png",
+      "sha256_imagen": "9459277355874aa941d1dd5a2dd81b90c88b6c14a4e893ebea5a0a237d967477",
+      "sha256_anotacion": "bd00020ce412061aecb53cf52a951c3b4bf2608d6634117a07b90d50ecc1aa36"
+    },
+    {
+      "nombre": "cf136899-f23e64e2-8f62-4391-bd64-e8ecbaafc9be_B2_02_07_Best.png",
+      "sha256_imagen": "bc20fd53045527bfeadb7151d874569c458b89e2a8e5607c53bf07dc0473e2c1",
+      "sha256_anotacion": "e129923cc8592a510114c7fd270343b3a9b9183a09d9a845e63d0c55721a5cee"
+    },
+    {
+      "nombre": "d5456920-eebfb204-b362-4bb2-8684-6dc0c6a18f99_A2_03_03_Best.png",
+      "sha256_imagen": "58958e31ea1b28a8153bae9233f662495419fb4f2766b44f06ff6a94e776e874",
+      "sha256_anotacion": "cd8ddf5629b4c5713bfbde6ec30100df682db40bd10c69e26ec6caac51b3a098"
+    },
+    {
+      "nombre": "e0ba335d-eebfb204-b362-4bb2-8684-6dc0c6a18f99_A2_04_04_Best.png",
+      "sha256_imagen": "268280d9052ee7298e1ad32c560a3c336a252da49c23702fbe18fb50e91adbc8",
+      "sha256_anotacion": "dbe7b4a5462c469f63d3bb4905421e959fde8298a44b0fa5b4431846e5084014"
+    },
+    {
+      "nombre": "9cda3757-ca6c3fb1-be85-468c-9b60-7d9e94829e57_A1_03_05_Best.png",
+      "sha256_imagen": "2fcf9960329768f3c4427d84a5b4453f53303ad89ab8faf69ff7877d47a330f5",
+      "sha256_anotacion": "b67620283f071270f6574f544b47c2efbe3327b309b068154a6966071504beba"
+    },
+    {
+      "nombre": "6c2b6182-9e75d0f9-bb79-4db6-8f0a-a01cdb15d2d0_A3_03_06_Best.png",
+      "sha256_imagen": "26677cf0480dde7536aa21b07dab216bee8f3cedc19b27ebb5d3fab1263921d7",
+      "sha256_anotacion": "a26f04e5ffa5b520fa44f76847cba317e84b0711f23ed191dd5782220cdf86f1"
+    },
+    {
+      "nombre": "54011802-4bbba11f-35de-40fd-b133-6da58bccb122_A2_04_04_Best.png",
+      "sha256_imagen": "48b29aa8207dfff33f461470af22dfbfd17fa40813f46230bb712f6706450d56",
+      "sha256_anotacion": "3b6b950c0a202ce72e392188341383a0597d5a5f19d2edaa510f176e9c9eafbf"
+    },
+    {
+      "nombre": "a98d21c7-daf8b91e-da39-4130-ac30-d158a92666fd_B2_04_04_Best.png",
+      "sha256_imagen": "cddf925feaa60dda55ebd9eab794ccc05873f18e6337febe2aaec4caa77c45b2",
+      "sha256_anotacion": "98db31a883c97c94528ff6f27701b96fe9f80fc3b0bb11cffe396ebbfb76d851"
+    },
+    {
+      "nombre": "499a7cf6-cell3.png",
+      "sha256_imagen": "808dfff2922b281120dd2ea40f02c007d81864ec44c573de03f64c9c94819357",
+      "sha256_anotacion": "5b83b1c179aaa6971a516566a2a36044a05a6d0a14ba0e6267e799a3240c4356"
+    },
+    {
+      "nombre": "6170a1b7-daf8b91e-da39-4130-ac30-d158a92666fd_B2_04_05_Best.png",
+      "sha256_imagen": "675aad3e52b55741dd9148871d9601712d1d54b0a89ff02aa2bfe4fd89c00575",
+      "sha256_anotacion": "38031fdfa84ca77ee0d56179b76a51e28ec21133fb279f1402f5c4ab22bccc69"
+    },
+    {
+      "nombre": "4584680c-7ddb4822-a089-40ee-9afb-a8b0117d3d32_A2_03_04_Best.png",
+      "sha256_imagen": "bb433af619d5ff0caf4ab01f6c843274f0f99d52e2c39077b3b1d5f5016a32f7",
+      "sha256_anotacion": "4662ba13d2582d4b7b020d79414e97503fcd1ccdf2ef09cbc65f7bbb84ceb85f"
+    },
+    {
+      "nombre": "1a3f1a84-35f892c1-da41-4a26-afbf-cb846cdf7436_B2_03_06_Best.png",
+      "sha256_imagen": "9cbf895299ba205c46663c1be07a594a79038914002c73001cd295f2449adaa6",
+      "sha256_anotacion": "cf7c1661956d3d083a96ff31ff19d54f1d29a3d8711ac6a8518979c02fb45eb9"
+    },
+    {
+      "nombre": "17eaeb77-7ddb4822-a089-40ee-9afb-a8b0117d3d32_A2_04_04_Best.png",
+      "sha256_imagen": "c76c27a85bb1d4d344d45c73c58b2a8bc08b71ec089d931a05a938ac81a74fc4",
+      "sha256_anotacion": "4cb24fe9b45fddba3e40faf22a32dc435c830907724b98f673bb49b94e8ad467"
+    },
+    {
+      "nombre": "2431c34b-2ab5ac69-bc0f-4173-a326-cc1fecc40538_A2_02_04_Best.png",
+      "sha256_imagen": "7c069ea9f318aad118b89c97e5f67a83bd1e50f32ac84fef2b0846158211cd02",
+      "sha256_anotacion": "c20828a70da0a81dce4846833a4b127db7e17530e12275bacba97df2d59b1166"
+    },
+    {
+      "nombre": "f3799df6-cell33.png",
+      "sha256_imagen": "8c45f2d5f5f1e9b055c6f0614699448916dd3d155932105b1c6bf5e0f5e0cfb9",
+      "sha256_anotacion": "439440652667c0c0e0f91cef3a4da59ee3faf60f15412f911f7535f050090b03"
+    },
+    {
+      "nombre": "429ecf67-cell21.png",
+      "sha256_imagen": "f309813599065f0820b03257cf84b3d3e0a58e0508ebec386abf2b6d1e64e4f8",
+      "sha256_anotacion": "8d5f2e6e2f50ec90679eed4bc7a9d1696460b77836763a7b5627e617d299a6ad"
+    },
+    {
+      "nombre": "61adc5e7-35f892c1-da41-4a26-afbf-cb846cdf7436_A2_02_05_Best.png",
+      "sha256_imagen": "1c1325fd86e95acafbf10cf2f719005a84fa7fae6ad9960a1b81483c4784c773",
+      "sha256_anotacion": "07c7b1b2fb9705c51d749bc5801dcde6c02a845a0e20adc68693beeb3dc17753"
+    },
+    {
+      "nombre": "ec2161d7-4bbba11f-35de-40fd-b133-6da58bccb122_B2_02_04_Best.png",
+      "sha256_imagen": "1b2a8b395231ec9ccf3eaf65b9a0b12bddebee8803079f27633d58291a9da074",
+      "sha256_anotacion": "259573016541e5bc649ec880f8fed744b7395cfbdc0de0af1eb63e92e51340ef"
+    },
+    {
+      "nombre": "c4691de8-88797675-e851-4bb9-93df-0d446823b511_B2_04_06_Best.png",
+      "sha256_imagen": "41940f96f267a400df50e274a5c24182f1bd5feb96d28a45a56ac5d58ecc2b21",
+      "sha256_anotacion": "7166f30d547384ab6226ff882e904e734d92692a7eedce67d82399af67da4830"
+    },
+    {
+      "nombre": "52f898da-d58ccaa3-12bd-4a58-ac75-6c90482cc329_A2_03_04_Best.png",
+      "sha256_imagen": "1838873f21da6aded96cd4316baed81c4307e6f38a2d8ae0c6f40d86abd99e50",
+      "sha256_anotacion": "0bf3ac4a7133a0f567a4449c50bf9dbaeceeffd02977523e3e02fa8eb2e8c60b"
+    }
+  ],
+  "sha256_revision_csv": "a805738e0739dd5f75d587ed49a88f0dc323bcb6eec53357a9a41353e402f0ef",
+  "resumen": {
+    "imagenes": 20,
+    "instancias": 57,
+    "huecos": 30,
+    "train": 14,
+    "val": 3,
+    "test": 3
+  },
+  "tipo_particion": "imagen_provisional",
+  "independencia_biologica": "no_verificada",
+  "criterio_instancia": "Un polígono miotubo por individuo, incluidas sus ramificaciones; hueco se descuenta como fondo."
+}
