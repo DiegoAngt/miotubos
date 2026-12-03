@@ -1,6 +1,6 @@
 """Separa y cuenta instancias por recortes; admite CUDA y caché en RAM.
 
-Ejemplo NVIDIA: python predict_yolo.py --device 0 --batch 8 --limit 20
+Ejemplo NVIDIA: python -m scripts.yolo.predict_yolo --device 0 --batch 8 --limit 20
 """
 
 import argparse

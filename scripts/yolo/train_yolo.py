@@ -1,6 +1,6 @@
 """Entrena YOLO11n-seg en imágenes completas o recortes nativos de 512.
 
-Uso: python train_yolo.py yolo_recortes --epochs 10
+Uso: python -m scripts.yolo.train_yolo yolo_recortes --epochs 10
 Requiere: python -m pip install ultralytics shapely
 """
 

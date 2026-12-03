@@ -1,0 +1,17 @@
+{
+  "modelo": "unet",
+  "umbral": 0.65,
+  "epoca": 78,
+  "imagenes_val": 42,
+  "imagenes_test": 37,
+  "val": {
+    "dice": 0.5715771897909859,
+    "precision": 0.4830459118271809,
+    "sensibilidad": 0.6998422900525911
+  },
+  "test": {
+    "dice": 0.4867055387563483,
+    "precision": 0.41204161390175076,
+    "sensibilidad": 0.5944167092094171
+  }
+}

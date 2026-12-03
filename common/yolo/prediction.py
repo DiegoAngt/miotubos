@@ -10,6 +10,7 @@ import time
 import cv2
 from PIL import Image
 
+from ..counts import resumir
 from .counting import exportar_instancias, predecir_instancias
 
 
@@ -82,8 +83,9 @@ def contar_carpeta(rutas, origen, pesos, destino, device, *, batch=4, tile_size=
     modelo = YOLO(str(pesos))
     if modelo.task != "segment":
         raise ValueError("Se requiere un modelo YOLO de segmentación de instancias.")
-    if len(modelo.names) != 1:
-        raise ValueError("Se requieren pesos entrenados para la única clase miotubo; los pesos iniciales de COCO no sirven para este conteo.")
+    # Solo se cuenta la clase 0; tejido (clase 1) se segmenta pero no es un individuo.
+    if list(modelo.names.values()) not in (["miotubo"], ["miotubo", "tejido"]):
+        raise ValueError("Se requieren pesos entrenados para miotubo (y opcionalmente tejido); los pesos iniciales de COCO no sirven para este conteo.")
     campos = ["imagen", "conteo", "en_borde", "interiores", "recortes", "detecciones_brutas",
               "mascaras_descartadas", "recortes_saturados", "segundos", "estado"]
     filas = []
@@ -129,5 +131,9 @@ def contar_carpeta(rutas, origen, pesos, destino, device, *, batch=4, tile_size=
         escritor.writeheader()
         for fila in filas:
             escritor.writerow(anteriores.get(fila["imagen"], {"imagen": fila["imagen"], "revisado": "no"}))
+    resumen = resumir(f["conteo"] for f in filas)
+    (destino / "resumen.json").write_text(json.dumps(resumen, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Sin miotubos: {resumen['sin_miotubos']} de {resumen['imagenes']} imágenes. "
+          f"Promedio en las {resumen['con_miotubos']} restantes: {resumen['promedio_con_miotubos']}.", flush=True)
     print("Terminado. Revisa revision.jpg y completa conteo_manual.csv antes de evaluar el conteo.", flush=True)
 

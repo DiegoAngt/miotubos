@@ -1,0 +1,17 @@
+{
+  "modelo": "encoder_decoder",
+  "umbral": 0.7,
+  "epoca": 64,
+  "imagenes_val": 42,
+  "imagenes_test": 37,
+  "val": {
+    "dice": 0.581134719443012,
+    "precision": 0.5151012368559583,
+    "sensibilidad": 0.6665880814630641
+  },
+  "test": {
+    "dice": 0.4952073225662224,
+    "precision": 0.44855052870368084,
+    "sensibilidad": 0.5526971114461765
+  }
+}

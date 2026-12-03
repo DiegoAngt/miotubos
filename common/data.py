@@ -1,4 +1,4 @@
-"""Revisión de etiquetas, división train/val y recortes para entrenar."""
+"""Revisión de etiquetas, partición train/val/test y recortes para entrenar."""
 
 import csv
 import random
@@ -8,7 +8,10 @@ from PIL import Image
 import torch
 from torch.utils.data import Dataset
 
-from .config import AREA_MAXIMA, SEMILLA, TAMANO, VT
+from .config import AREA_MAXIMA, PARTICION, SEMILLA, TAMANO, VT
+
+PROPORCIONES = {"train": 0.70, "val": 0.15, "test": 0.15}
+RECORTES_POR_IMAGEN = 4
 
 
 def area_poligono(puntos):
@@ -79,46 +82,75 @@ def revisar_etiquetas():
     return aceptadas, excluidas
 
 
-def preparar_division(salida):
-    """Crea la división train/val y la guarda en la carpeta de salida.
+def grupo(nombre):
+    """Código que comparten las imágenes de un mismo origen.
 
-    Usa el generador global `random`, que debe estar sembrado con SEMILLA
-    para que todos los modelos reciban la misma división.
+    `ec2161d7-4bbba11f-..._B2_02_04_Best.png` -> `4bbba11f-...`
+    `499a7cf6-cell3.png` -> `cell3`
+
+    No está confirmado qué identifica ese código (placa, adquisición...).
+    Agrupar por él también deja juntas las copias exactas de una imagen.
+    """
+    resto = nombre.removesuffix(".png").split("-", 1)[1]
+    return resto.split("_")[0]
+
+
+def crear_division():
+    """Crea la partición 70/15/15 por grupos y la guarda en PARTICION.
+
+    Se baraja la lista de grupos con SEMILLA y cada grupo completo va a la
+    parte a la que más imágenes le faltan para llegar a su proporción.
     """
     aceptadas, excluidas = revisar_etiquetas()
+    grupos = {}
+    for nombre in aceptadas:
+        grupos.setdefault(grupo(nombre), []).append(nombre)
 
-    with (salida / "excluded.csv").open("w", newline="") as archivo:
+    orden = sorted(grupos)
+    random.Random(SEMILLA).shuffle(orden)
+    metas = {k: v * len(aceptadas) for k, v in PROPORCIONES.items()}
+    partes = {k: [] for k in PROPORCIONES}
+    for codigo in orden:
+        destino = max(partes, key=lambda k: metas[k] - len(partes[k]))
+        partes[destino] += grupos[codigo]
+
+    PARTICION.mkdir(parents=True, exist_ok=True)
+    for nombre, lista in partes.items():
+        (PARTICION / f"{nombre}.txt").write_text("\n".join(sorted(lista)) + "\n")
+    with (PARTICION / "excluded.csv").open("w", newline="") as archivo:
         escritor = csv.writer(archivo)
         escritor.writerow(["imagen", "motivo"])
         escritor.writerows(excluidas)
+    return partes
 
-    if len(aceptadas) < 4:
-        raise RuntimeError("Se necesitan al menos cuatro pares aceptados.")
 
-    # División provisional para comprobar que el entrenamiento funciona.
-    # Falta verificar los grupos biológicos para evaluar generalización.
-    random.shuffle(aceptadas)
-    corte = min(len(aceptadas) - 1, max(1, int(0.80 * len(aceptadas))))
-    train = aceptadas[:corte]
-    val = aceptadas[corte:]
-
-    for nombre, lista in [("train", train), ("val", val)]:
-        (salida / f"{nombre}.txt").write_text("\n".join(lista))
-
-    print("Entrenamiento:", len(train))
-    print("Validación provisional:", len(val))
-    print("Excluidas:", len(excluidas))
-    return train, val
+def cargar_division():
+    """Lee train, val y test de PARTICION y comprueba que no se mezclen."""
+    partes = {}
+    for nombre in PROPORCIONES:
+        ruta = PARTICION / f"{nombre}.txt"
+        if not ruta.is_file():
+            raise FileNotFoundError(
+                f"Falta {ruta}. Créala con: python -m scripts.segmentacion.split"
+            )
+        partes[nombre] = ruta.read_text().split()
+    vistos = {}
+    for nombre, lista in partes.items():
+        for imagen in lista:
+            anterior = vistos.setdefault(grupo(imagen), nombre)
+            if anterior != nombre:
+                raise ValueError(f"El grupo de {imagen} está en {anterior} y en {nombre}.")
+    return partes
 
 
 class Miotubos(Dataset):
-    """Recortes centrados en anotaciones. Validación fija por imagen."""
+    """Recortes centrados en anotaciones: al azar en train, fijos al evaluar."""
     def __init__(self, nombres, entrenamiento=False):
         self.nombres = nombres
         self.entrenamiento = entrenamiento
 
     def __len__(self):
-        return len(self.nombres) * (4 if self.entrenamiento else 1)
+        return len(self.nombres) * RECORTES_POR_IMAGEN
 
     def __getitem__(self, indice):
         nombre = self.nombres[indice % len(self.nombres)]
@@ -128,7 +160,7 @@ class Miotubos(Dataset):
             imagen = np.array(archivo.convert("L"), dtype=np.float32) / 255.0
 
         alto, ancho = mascara.shape
-        # Un generador fijo produce siempre el mismo recorte de validación.
+        # Un generador fijo produce siempre los mismos recortes al evaluar.
         rng = random if self.entrenamiento else random.Random(SEMILLA + indice)
         filas, columnas = np.nonzero(mascara == 1)
         elegido = rng.randrange(len(filas))

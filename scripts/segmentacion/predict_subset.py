@@ -1,4 +1,7 @@
-"""Predice imágenes de subset_10GB con la U-Net compartida del proyecto."""
+"""Predice imágenes de subset_10GB con la U-Net compartida del proyecto.
+
+Uso: python -m scripts.segmentacion.predict_subset
+"""
 
 import numpy as np
 import torch
