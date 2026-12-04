@@ -1,0 +1,161 @@
+{
+  "imagenes": 37,
+  "grupos": 12,
+  "repeticiones": 10000,
+  "por_imagen": {
+    "otsu": {
+      "dice": 0.315,
+      "ic95": [
+        0.29,
+        0.341
+      ]
+    },
+    "encoder_decoder": {
+      "dice": 0.495,
+      "ic95": [
+        0.454,
+        0.535
+      ]
+    },
+    "unet": {
+      "dice": 0.487,
+      "ic95": [
+        0.45,
+        0.524
+      ]
+    },
+    "unet_residual": {
+      "dice": 0.551,
+      "ic95": [
+        0.504,
+        0.596
+      ]
+    },
+    "unet_residual - otsu": {
+      "diferencia": 0.235,
+      "ic95": [
+        0.202,
+        0.269
+      ],
+      "fraccion_positiva": 1.0
+    },
+    "unet_residual - unet": {
+      "diferencia": 0.064,
+      "ic95": [
+        0.04,
+        0.088
+      ],
+      "fraccion_positiva": 1.0
+    },
+    "unet_residual - encoder_decoder": {
+      "diferencia": 0.056,
+      "ic95": [
+        0.04,
+        0.073
+      ],
+      "fraccion_positiva": 1.0
+    },
+    "encoder_decoder - unet": {
+      "diferencia": 0.009,
+      "ic95": [
+        -0.004,
+        0.019
+      ],
+      "fraccion_positiva": 0.915
+    },
+    "encoder_decoder - otsu": {
+      "diferencia": 0.18,
+      "ic95": [
+        0.153,
+        0.206
+      ],
+      "fraccion_positiva": 1.0
+    },
+    "unet - otsu": {
+      "diferencia": 0.171,
+      "ic95": [
+        0.149,
+        0.194
+      ],
+      "fraccion_positiva": 1.0
+    }
+  },
+  "por_grupo": {
+    "otsu": {
+      "dice": 0.315,
+      "ic95": [
+        0.297,
+        0.346
+      ]
+    },
+    "encoder_decoder": {
+      "dice": 0.495,
+      "ic95": [
+        0.467,
+        0.538
+      ]
+    },
+    "unet": {
+      "dice": 0.487,
+      "ic95": [
+        0.462,
+        0.531
+      ]
+    },
+    "unet_residual": {
+      "dice": 0.551,
+      "ic95": [
+        0.515,
+        0.594
+      ]
+    },
+    "unet_residual - otsu": {
+      "diferencia": 0.235,
+      "ic95": [
+        0.204,
+        0.257
+      ],
+      "fraccion_positiva": 1.0
+    },
+    "unet_residual - unet": {
+      "diferencia": 0.064,
+      "ic95": [
+        0.031,
+        0.085
+      ],
+      "fraccion_positiva": 1.0
+    },
+    "unet_residual - encoder_decoder": {
+      "diferencia": 0.056,
+      "ic95": [
+        0.036,
+        0.071
+      ],
+      "fraccion_positiva": 1.0
+    },
+    "encoder_decoder - unet": {
+      "diferencia": 0.009,
+      "ic95": [
+        -0.009,
+        0.017
+      ],
+      "fraccion_positiva": 0.884
+    },
+    "encoder_decoder - otsu": {
+      "diferencia": 0.18,
+      "ic95": [
+        0.159,
+        0.199
+      ],
+      "fraccion_positiva": 1.0
+    },
+    "unet - otsu": {
+      "diferencia": 0.171,
+      "ic95": [
+        0.159,
+        0.191
+      ],
+      "fraccion_positiva": 1.0
+    }
+  }
+}
