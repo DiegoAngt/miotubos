@@ -20,11 +20,15 @@ def main():
     parser.add_argument("--device", default="auto", help="auto, cpu, mps o índice NVIDIA: 0")
     parser.add_argument("--batch", type=int, default=4, help="recortes simultáneos en la GPU")
     parser.add_argument("--tile-size", type=int, default=512)
+    parser.add_argument("--imgsz", type=int, help="tamaño al que YOLO reescala cada recorte; por defecto, tile-size. "
+                        "Campo completo como en el entrenamiento revisado: --tile-size 2592 --imgsz 1024")
     parser.add_argument("--overlap", type=float, default=0.5)
     parser.add_argument("--conf", type=float, default=0.25)
     parser.add_argument("--merge-ios", type=float, default=0.5)
     parser.add_argument("--min-area", type=float, default=16)
     parser.add_argument("--max-area", type=float, default=0.25, help="fracción máxima del recorte que puede cubrir una máscara")
+    parser.add_argument("--edge-dark", type=float, default=0.10,
+                        help="fracción de píxeles casi negros desde la cual la imagen es borde de pozo y no se analiza; 0 lo desactiva")
     parser.add_argument("--limit", type=int, default=20, help="0 procesa todo; otro valor elige una muestra con semilla fija")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--cache", choices=["none", "ram"], default="none", help="ram conserva las imágenes seleccionadas descomprimidas")
@@ -33,8 +37,12 @@ def main():
     args = parser.parse_args()
     if args.batch < 1 or args.limit < 0 or args.tile_size < 32 or args.tile_size % 32:
         parser.error("batch debe ser positivo, limit no negativo y tile-size múltiplo de 32.")
+    if args.imgsz is not None and (args.imgsz < 32 or args.imgsz % 32):
+        parser.error("imgsz debe ser un múltiplo positivo de 32.")
     if not 0 <= args.overlap < 1 or not 0 < args.conf <= 1 or not 0 < args.merge_ios <= 1 or args.min_area < 0 or not 0 < args.max_area <= 1:
         parser.error("overlap debe estar en [0,1), conf, merge-ios y max-area en (0,1], min-area no negativa.")
+    if not 0 <= args.edge_dark < 1:
+        parser.error("edge-dark debe estar en [0,1).")
     if args.resume and args.output is None:
         parser.error("--resume requiere --output.")
     origen = args.source.resolve()
@@ -56,7 +64,7 @@ def main():
         contar_carpeta(rutas, origen, pesos, destino, device, batch=args.batch,
                        tile_size=args.tile_size, overlap=args.overlap, conf=args.conf,
                        merge_ios=args.merge_ios, min_area=args.min_area, max_area=args.max_area, seed=args.seed,
-                       limit=args.limit, cache=args.cache, resume=args.resume)
+                       limit=args.limit, cache=args.cache, resume=args.resume, imgsz=args.imgsz, borde_pozo=args.edge_dark)
     except ValueError as error:
         parser.error(str(error))
 
