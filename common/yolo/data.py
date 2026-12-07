@@ -12,7 +12,7 @@ import shutil
 import numpy as np
 from PIL import Image
 
-from ..config import AREA_MAXIMA, RAIZ, RESULTADOS, SEMILLA, VT
+from ..config import AREA_MAXIMA, PARTICION, RAIZ, RESULTADOS, SEMILLA, VT
 
 
 def leer_lista(ruta):
@@ -50,7 +50,7 @@ def revisar_etiqueta(ruta):
 
 
 def preparar_completas():
-    particion = RESULTADOS / "unet"
+    particion = PARTICION
     listas = {k: leer_lista(particion / f"{k}.txt") for k in ("train", "val")}
     if set(listas["train"]) & set(listas["val"]):
         raise ValueError("Hay imágenes compartidas entre entrenamiento y validación.")
@@ -132,7 +132,7 @@ def etiquetas_recorte(poligonos, izquierda, arriba):
 def preparar_recortes():
     from shapely.geometry import Polygon
 
-    particion = RESULTADOS / "unet"
+    particion = PARTICION
     listas = {k: leer_lista(particion / f"{k}.txt") for k in ("train", "val")}
     if set(listas["train"]) & set(listas["val"]):
         raise ValueError("Hay imágenes compartidas entre entrenamiento y validación.")

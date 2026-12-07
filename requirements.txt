@@ -1,0 +1,10 @@
+# Segmentación (encoder_decoder, unet, unet_residual) y línea base.
+# Instalar primero PyTorch según el equipo: https://pytorch.org/get-started/locally/
+# Versiones con las que se obtuvieron los resultados: torch 2.15, numpy 2.5,
+# pillow 13.0, opencv-python 5.1, matplotlib 3.11.
+torch>=2.0
+numpy
+pillow
+opencv-python
+matplotlib
+# Para YOLO, además: python -m pip install -r requirements-yolo.txt

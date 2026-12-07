@@ -9,8 +9,10 @@ import time
 
 import cv2
 from PIL import Image
+from shapely.ops import unary_union
 
-from .counting import exportar_instancias, predecir_instancias
+from ..counts import resumir
+from .counting import es_tejido, exportar_instancias, predecir_instancias
 
 
 def imagenes_en(origen, limite, semilla):
@@ -30,6 +32,19 @@ def leer_imagen(ruta):
     return imagen
 
 
+# Un borde de pozo se reconoce por sus franjas casi negras. En vt el 95 % de
+# las imágenes tiene menos de 6 % de píxeles por debajo de 40; con 10 % o más
+# la imagen se trata como borde de pozo: no se analiza y su conteo es 0.
+NIVEL_OSCURO = 40
+FRACCION_BORDE_POZO = 0.10
+
+
+def fraccion_oscura(imagen):
+    """Fracción de píxeles casi negros, sobre una versión reducida de la imagen."""
+    gris = cv2.cvtColor(imagen[::4, ::4], cv2.COLOR_BGR2GRAY)
+    return float((gris < NIVEL_OSCURO).mean())
+
+
 def estimar_ram(rutas):
     total = 0
     for ruta in rutas:
@@ -40,13 +55,15 @@ def estimar_ram(rutas):
 
 def contar_carpeta(rutas, origen, pesos, destino, device, *, batch=4, tile_size=512,
                    overlap=0.5, conf=0.25, merge_ios=0.5, min_area=16, max_area=0.25, seed=42,
-                   limit=20, cache="none", resume=False):
+                   limit=20, cache="none", resume=False, imgsz=None,
+                   borde_pozo=FRACCION_BORDE_POZO):
     import torch
     import ultralytics
     from ultralytics import YOLO
 
     configuracion = {
-        "pipeline_version": 2,
+        "pipeline_version": 5, "imgsz": imgsz or tile_size,
+        "borde_pozo": {"nivel_oscuro": NIVEL_OSCURO, "fraccion": borde_pozo},
         "source": str(origen), "weights": str(pesos),
         "weights_sha256": hashlib.sha256(pesos.read_bytes()).hexdigest(),
         "tile_size": tile_size, "overlap": overlap, "conf": conf,
@@ -55,7 +72,9 @@ def contar_carpeta(rutas, origen, pesos, destino, device, *, batch=4, tile_size=
         "images": [str(p.relative_to(origen)) for p in rutas],
         "files": [(str(p.relative_to(origen)), p.stat().st_size, p.stat().st_mtime_ns) for p in rutas],
         "ultralytics": ultralytics.__version__, "torch": torch.__version__,
-        "criterio": "Contar todos los visibles y marcar los que tocan el borde.",
+        "criterio": "Contar todos los miotubos visibles y marcar los que tocan el borde. "
+                    "Solo estructuras alargadas y gruesas. Una estructura fusionada (ramificada o capa grande) cuenta como una y se dibuja en naranja. "
+                    "Las imágenes de borde de pozo no se analizan y cuentan 0.",
         "advertencia": "Conteos automáticos provisionales; requieren revisión manual. La fusión puede omitir o unir instancias.",
     }
     ruta_config = destino / "config.json"
@@ -82,9 +101,11 @@ def contar_carpeta(rutas, origen, pesos, destino, device, *, batch=4, tile_size=
     modelo = YOLO(str(pesos))
     if modelo.task != "segment":
         raise ValueError("Se requiere un modelo YOLO de segmentación de instancias.")
-    if len(modelo.names) != 1:
-        raise ValueError("Se requieren pesos entrenados para la única clase miotubo; los pesos iniciales de COCO no sirven para este conteo.")
-    campos = ["imagen", "conteo", "en_borde", "interiores", "recortes", "detecciones_brutas",
+    # Clase 0: miotubo simple. Clase 1 (tejido): estructura fusionada; cuenta como una.
+    if list(modelo.names.values()) not in (["miotubo"], ["miotubo", "tejido"]):
+        raise ValueError("Se requieren pesos entrenados para miotubo (y opcionalmente tejido); los pesos iniciales de COCO no sirven para este conteo.")
+    campos = ["imagen", "conteo", "en_borde", "interiores", "simples", "tejidos", "tejido_fraccion",
+              "borde_pozo", "fraccion_oscura", "recortes", "detecciones_brutas",
               "mascaras_descartadas", "recortes_saturados", "segundos", "estado"]
     filas = []
     with (destino / "conteos.csv").open("w", newline="", encoding="utf-8") as archivo:
@@ -104,20 +125,37 @@ def contar_carpeta(rutas, origen, pesos, destino, device, *, batch=4, tile_size=
                     salida_imagen.rename(salida_imagen.with_name(salida_imagen.name + f".incompleta_{time.time_ns()}"))
                 imagen = imagenes[ruta] if ruta in imagenes else leer_imagen(ruta)
                 inicio = time.perf_counter()
-                instancias, estadisticas = predecir_instancias(
-                    modelo, imagen, device=device, batch=batch, tamano=tile_size,
-                    solapamiento=overlap, confianza=conf, fusion=merge_ios,
-                    area_minima=min_area, area_maxima=max_area)
-                exportar_instancias(instancias, imagen, salida_imagen)
+                oscura = fraccion_oscura(imagen)
+                es_borde = bool(borde_pozo) and oscura >= borde_pozo
+                if es_borde:
+                    instancias = []
+                    estadisticas = {"recortes": 0, "detecciones_brutas": 0,
+                                    "mascaras_descartadas": 0, "recortes_saturados": 0}
+                    nota = f"Borde de pozo ({100*oscura:.0f}% oscuro): no se analiza, conteo 0"
+                else:
+                    instancias, estadisticas = predecir_instancias(
+                        modelo, imagen, device=device, batch=batch, tamano=tile_size,
+                        solapamiento=overlap, confianza=conf, fusion=merge_ios,
+                        area_minima=min_area, area_maxima=max_area, imgsz=imgsz)
+                    nota = None
+                exportar_instancias(instancias, imagen, salida_imagen, nota)
                 bordes = sum(i["toca_borde"] for i in instancias)
+                # Fracción del campo cubierta por tejido; la unión evita contar dos veces los solapes.
+                capas = [i["geometria"] for i in instancias if es_tejido(i)]
+                fraccion = unary_union(capas).area / (imagen.shape[0]*imagen.shape[1]) if capas else 0.0
                 fila = {"imagen": relativa, "conteo": len(instancias), "en_borde": bordes,
-                        "interiores": len(instancias)-bordes, **estadisticas,
+                        "interiores": len(instancias)-bordes, "simples": len(instancias)-len(capas),
+                        "tejidos": len(capas),
+                        "tejido_fraccion": round(fraccion, 4),
+                        "borde_pozo": "si" if es_borde else "no", "fraccion_oscura": round(oscura, 4),
+                        **estadisticas,
                         "segundos": round(time.perf_counter()-inicio, 3), "estado": "pendiente_revision"}
                 resumen.write_text(json.dumps(fila, indent=2, ensure_ascii=False), encoding="utf-8")
             escritor.writerow(fila)
             archivo.flush()
             filas.append(fila)
-            print(f"[{numero}/{len(rutas)}] {relativa}: {fila['conteo']} instancias, {fila['en_borde']} en borde", flush=True)
+            print(f"[{numero}/{len(rutas)}] {relativa}: {fila['conteo']} miotubos ({fila.get('tejidos', 0)} fusionados), "
+                  f"{fila['en_borde']} en borde", flush=True)
     ruta_manual = destino / "conteo_manual.csv"
     anteriores = {}
     if ruta_manual.is_file():
@@ -129,5 +167,13 @@ def contar_carpeta(rutas, origen, pesos, destino, device, *, batch=4, tile_size=
         escritor.writeheader()
         for fila in filas:
             escritor.writerow(anteriores.get(fila["imagen"], {"imagen": fila["imagen"], "revisado": "no"}))
+    analizadas = [f for f in filas if f.get("borde_pozo") != "si"]
+    resumen = resumir(f["conteo"] for f in analizadas) | {
+        "borde_pozo_sin_analizar": len(filas) - len(analizadas),
+        "con_tejido": sum(float(f.get("tejido_fraccion", 0)) > 0 for f in analizadas)}
+    (destino / "resumen.json").write_text(json.dumps(resumen, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Borde de pozo (sin analizar): {resumen['borde_pozo_sin_analizar']} de {len(filas)} imágenes.", flush=True)
+    print(f"Sin miotubos: {resumen['sin_miotubos']} de {resumen['imagenes']} imágenes analizadas. "
+          f"Promedio en las {resumen['con_miotubos']} restantes: {resumen['promedio_con_miotubos']}.", flush=True)
     print("Terminado. Revisa revision.jpg y completa conteo_manual.csv antes de evaluar el conteo.", flush=True)
 

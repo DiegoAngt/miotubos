@@ -15,6 +15,14 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 
+CLASE_TEJIDO = 1  # estructura fusionada (ramificada o capa grande): cuenta como una y se dibuja en naranja
+COLOR_TEJIDO = (0, 140, 255)  # naranja, en BGR
+
+
+def es_tejido(instancia):
+    return instancia.get("clase", 0) == CLASE_TEJIDO
+
+
 @dataclass
 class Deteccion:
     geometria: object
@@ -126,14 +134,18 @@ def fusionar(detecciones, umbral=0.5):
 
 def predecir_instancias(modelo, imagen, *, device, batch=4, tamano=512,
                        solapamiento=0.5, confianza=0.25, fusion=0.5, area_minima=16,
-                       area_maxima=0.25):
+                       area_maxima=0.25, imgsz=None):
     """Recibe BGR uint8. Mantiene solo un lote de recortes en la GPU.
 
-    area_maxima es la fracción del recorte que puede cubrir una máscara: ante
-    texturas que no vio al entrenar, el modelo a veces marca el recorte entero.
+    area_maxima es la fracción del recorte que puede cubrir una máscara de
+    miotubo: ante texturas que no vio al entrenar, el modelo a veces marca el
+    recorte entero. No aplica a tejido, que por definición es una capa grande.
+    imgsz es el tamaño al que YOLO reescala cada recorte; por defecto, el nativo.
+    Si los pesos tienen la clase tejido, siempre se predice junto con miotubo.
     """
     if batch < 1:
         raise ValueError("batch debe ser positivo.")
+    clases = [0, CLASE_TEJIDO] if CLASE_TEJIDO in getattr(modelo, "names", {}) else [0]
     alto, ancho = imagen.shape[:2]
     regiones = ventanas(ancho, alto, tamano, solapamiento)
     detecciones = []
@@ -142,9 +154,9 @@ def predecir_instancias(modelo, imagen, *, device, batch=4, tamano=512,
         lote = regiones[inicio:inicio + batch]
         fotos = [imagen[y1:y2, x1:x2].copy() for x1, y1, x2, y2 in lote]
         resultados = modelo.predict(
-            fotos, device=device, batch=batch, imgsz=tamano, conf=confianza,
+            fotos, device=device, batch=batch, imgsz=imgsz or tamano, conf=confianza,
             iou=0.7, max_det=300, retina_masks=True, tile=False,
-            verbose=False, save=False, classes=[0],
+            verbose=False, save=False, classes=clases,
         )
         for numero, (r, (x1, y1, x2, y2)) in enumerate(zip(resultados, lote), inicio):
             if r.boxes is not None and len(r.boxes) >= 300:
@@ -156,11 +168,14 @@ def predecir_instancias(modelo, imagen, *, device, batch=4, tamano=512,
                 if mascara.shape != (y2-y1, x2-x1):
                     raise ValueError("YOLO devolvió una máscara de tamaño distinto al recorte.")
                 g = geometria_mascara(mascara, x1, y1)
-                if g.area < area_minima or g.is_empty or g.area > area_maxima*(x2-x1)*(y2-y1):
+                clase = int(r.boxes.cls[i])
+                demasiado_grande = clase != CLASE_TEJIDO and g.area > area_maxima*(x2-x1)*(y2-y1)
+                if g.area < area_minima or g.is_empty or demasiado_grande:
                     descartadas += 1
                     continue
-                detecciones.append(Deteccion(g, float(r.boxes.conf[i]), int(r.boxes.cls[i]), numero))
-    instancias = fusionar(detecciones, fusion)
+                detecciones.append(Deteccion(g, float(r.boxes.conf[i]), clase, numero))
+    # Los miotubos se numeran primero: el conteo es el número de ids de clase 0.
+    instancias = sorted(fusionar(detecciones, fusion), key=lambda i: i["clase"])
     for i, instancia in enumerate(instancias, 1):
         g = instancia["geometria"]
         xmin, ymin, xmax, ymax = g.bounds
@@ -186,8 +201,11 @@ def mascara_local(geometria, ancho, alto):
     return mascara, (x1, y1, x2, y2)
 
 
-def exportar_instancias(instancias, imagen, destino):
-    """JSON conserva solapamientos; PNG de IDs muestra la de mayor confianza."""
+def exportar_instancias(instancias, imagen, destino, nota=None):
+    """JSON conserva solapamientos; PNG de IDs muestra la de mayor confianza.
+
+    nota reemplaza la cabecera de la vista (por ejemplo, imagen no analizada).
+    """
     import json
 
     alto, ancho = imagen.shape[:2]
@@ -197,22 +215,29 @@ def exportar_instancias(instancias, imagen, destino):
     vista = imagen.copy()
     registros = []
     mascaras = {}
-    for instancia in instancias:
+    cubierto = np.zeros((alto, ancho), dtype=bool)
+    # Tejido primero, para que los miotubos queden dibujados encima.
+    for instancia in sorted(instancias, key=lambda i: not es_tejido(i)):
         identificador = instancia["id"]
         g = instancia["geometria"]
         mascara, (x1, y1, x2, y2) = mascara_local(g, ancho, alto)
         zona = ids[y1:y2, x1:x2]
         zona[(mascara > 0) & (zona == 0)] = identificador
         mascaras[f"instancia_{identificador:05d}"] = mascara
-        color = tuple(int(v) for v in np.random.default_rng(identificador).integers(60, 255, 3))
+        tejido = es_tejido(instancia)
+        color = COLOR_TEJIDO if tejido else tuple(
+            int(v) for v in np.random.default_rng(identificador).integers(60, 255, 3))
         region = vista[y1:y2, x1:x2]
         dentro = mascara.astype(bool)
-        region[dentro] = (region[dentro]*0.6 + np.array(color)*0.4).astype(np.uint8)
+        if tejido:
+            cubierto[y1:y2, x1:x2] |= dentro
+        opacidad = 0.25 if tejido else 0.4
+        region[dentro] = (region[dentro]*(1-opacidad) + np.array(color)*opacidad).astype(np.uint8)
         for poligono in solo_poligonos(g):
             puntos = np.rint(poligono.exterior.coords).astype(np.int32)
-            cv2.polylines(vista, [puntos], True, color, 2)
+            cv2.polylines(vista, [puntos], True, color, 6 if tejido else 2)
         punto = g.representative_point()
-        texto = f"{identificador}{'*' if instancia['toca_borde'] else ''}"
+        texto = f"{'F' if tejido else ''}{identificador}{'*' if instancia['toca_borde'] else ''}"
         ubicacion = (max(0, min(ancho-25, round(punto.x))), max(18, min(alto-4, round(punto.y))))
         cv2.putText(vista, texto, ubicacion, cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0,0,0), 4)
         cv2.putText(vista, texto, ubicacion, cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255,255,255), 1)
@@ -228,8 +253,10 @@ def exportar_instancias(instancias, imagen, destino):
     if escala < 1:
         vista = cv2.resize(vista, None, fx=escala, fy=escala, interpolation=cv2.INTER_AREA)
     cabecera = np.full((44, vista.shape[1],3), 255, dtype=np.uint8)
+    fusionados = sum(es_tejido(i) for i in instancias)
     bordes = sum(i["toca_borde"] for i in instancias)
-    cv2.putText(cabecera, f"Conteo provisional: {len(instancias)} | Borde (*): {bordes}",
+    cv2.putText(cabecera, nota or f"Miotubos: {len(instancias)} ({len(instancias)-fusionados} simples + "
+                f"{fusionados} fusionados en naranja, {100*cubierto.mean():.0f}% del campo) | Borde (*): {bordes}",
                 (8,28), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0,0,0), 2)
     if not cv2.imwrite(str(destino / "revision.jpg"), np.vstack([cabecera,vista])):
         raise OSError("No se pudo guardar la vista de revisión.")

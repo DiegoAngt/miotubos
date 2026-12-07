@@ -1,7 +1,7 @@
 # Segmentación de miotubos
 
-Tres modelos entrenados con las mismas imágenes de `vt/`, la misma división
-train/val y la misma pérdida, para poder compararlos directamente.
+Tres modelos entrenados con las mismas imágenes de `vt/`, la misma partición
+train/val/test y la misma pérdida, para poder compararlos directamente.
 
 | Nombre            | Arquitectura                               | Código                       | Resultados                   |
 |-------------------|--------------------------------------------|------------------------------|------------------------------|
@@ -9,55 +9,91 @@ train/val y la misma pérdida, para poder compararlos directamente.
 | `unet`            | U-Net simple (con conexiones de salto)     | `models/unet.py`            | `results/unet/`           |
 | `unet_residual`   | U-Net con bloques residuales y GroupNorm   | `models/unet_residual.py`   | `results/unet_residual/`  |
 
-## Entrenar
+## Cómo se corre
 
+Instala PyTorch según tu equipo y después `python -m pip install -r requirements.txt`.
+Todos los scripts se ejecutan como módulo desde la raíz del repositorio:
+
+```bash
+python -m scripts.segmentacion.split                    # crea la partición (ya está en git)
+python -m scripts.segmentacion.train unet_residual      # entrena con train, elige pesos con val
+python -m scripts.segmentacion.evaluate                 # mide una vez en prueba
 ```
-python train.py unet_residual
-```
+
+Con GPU NVIDIA: `python -m scripts.segmentacion.train unet --epochs 80 --batch 8 --workers 8`.
 
 El nombre del modelo es el mismo en el comando, en el archivo de `models/` y
 en la carpeta de `results/`.
 
+## Partición
+
+`annotations/particion_vt/` tiene `train.txt`, `val.txt` y `test.txt` (70/15/15,
+semilla 42) y `excluded.csv` con las imágenes descartadas y su motivo. Todos los
+modelos, incluido YOLO, leen esas listas.
+
+La partición es por grupos: las imágenes que comparten el segundo código del
+nombre (`4bbba11f-...` en `ec2161d7-4bbba11f-..._B2_02_04_Best.png`, o `cell3` en
+`499a7cf6-cell3.png`) quedan en la misma parte. No está confirmado qué identifica
+ese código; es un supuesto. Agrupar así también mantiene juntas las 19 imágenes
+de `vt` que son copias exactas de otra con distinto nombre. Por los tamaños de
+los grupos, la proporción real es 164/42/37 imágenes.
+
 ## Estructura
 
 ```
-train.py           punto de entrada para encoder_decoder, unet y unet_residual
-train_yolo.py      punto de entrada para yolo y yolo_recortes
-predict_subset.py  predicción por recortes con la U-Net entrenada
-predict_yolo.py    instancias y conteo por imagen con recortes superpuestos
-review_yolo.py     preparación y exportación de anotaciones revisadas
-evaluate_yolo_counts.py  comparación contra conteos manuales
+scripts/           puntos de entrada; cada uno se corre con python -m
+  segmentacion/
+    split.py           crea la partición train/val/test
+    train.py           entrena encoder_decoder, unet o unet_residual
+    evaluate.py        umbral con validación y métricas en prueba, con línea base de Otsu con morfología
+    predict_subset.py  predicción por recortes con la U-Net entrenada
+    count_cnn.py       conteo por regiones conectadas con las tres redes
+  yolo/
+    train_yolo.py      entrena yolo y yolo_recortes
+    predict_yolo.py    instancias y conteo por imagen con recortes superpuestos
+    review_yolo.py     preparación y exportación de anotaciones revisadas
+    evaluate_yolo_counts.py  comparación contra conteos manuales
+  summarize_counts.py  resumen de cualquier conteos.csv
 models/            una arquitectura por archivo (blocks.py tiene las piezas comunes)
 common/            lo que es igual para todos los modelos
   config.py          rutas, semilla, tamaño de recorte, épocas
-  data.py            revisión de etiquetas, división train/val, recortes
-  training.py        pérdida, evaluación y ciclo de entrenamiento
+  data.py            revisión de etiquetas, partición, recortes
+  training.py        pérdida, métricas y ciclo de entrenamiento
+  counts.py          resumen de conteos
   yolo/              todo lo específico de YOLO
     data.py            preparación de imágenes completas y recortes
     training.py        entrenamiento y validación
+    annotations.py     lectura de polígonos, huecos y exportación a TXT
     counting.py        recortes superpuestos, fusión de máscaras y exportación
     prediction.py      conteo sobre una carpeta de imágenes, con reanudación
     review.py          lotes de anotaciones revisadas
     evaluation.py      error de conteo contra conteos manuales
     device.py          selección de CUDA, MPS o CPU
 exploration/       scripts sueltos: explore.py (ver una imagen) y baseline.py (Otsu)
+tests/             pruebas: python -m unittest discover -s tests
 results/           una carpeta por modelo
-annotations/       anotaciones revisadas y particiones compartidas en Git
+  _old/              corridas exploratorias con la partición anterior (no se sube a git)
+annotations/       partición de vt y anotaciones revisadas, compartidas en Git
 data/              datasets YOLO generados (no se sube a git)
 vt/                datos originales (no se sube a git)
 subset_10GB/       imágenes para predicción (no se sube a git)
 ```
 
-Cada carpeta de resultados de los tres modelos anteriores contiene `train.txt`, `val.txt`, `excluded.csv`,
-`history.csv`, `diagnostics.csv`, `best_<modelo>.pt` y `last_<modelo>.pt`.
+Cada carpeta de resultados de los tres modelos contiene `history.csv`,
+`diagnostics.csv`, `best_<modelo>.pt`, `last_<modelo>.pt`, `test_metrics.json`,
+`test_examples.jpg` y `curves.png`. `results/test_metrics.csv` reúne los tres modelos y la línea base.
+
+Las métricas de prueba son por píxel, en cuatro recortes fijos por imagen
+centrados en anotaciones. Como las anotaciones de `vt` son parciales, un miotubo
+real sin anotar cuenta como falso positivo y la precisión queda subestimada.
 
 `results/unet_old/` es una corrida de la U-Net con una versión
 previa del script; solo conserva los pesos y la división.
 
 ## YOLO11n-seg
 
-Dos pruebas de segmentación de instancias conservan las listas `train.txt` y
-`val.txt` de `results/unet/`: `yolo` usa imágenes completas a 640 y
+Dos pruebas de segmentación de instancias usan las listas `train.txt` y
+`val.txt` de `annotations/particion_vt/`: `yolo` usa imágenes completas a 640 y
 `yolo_recortes` usa cuatro recortes nativos de 512 por imagen de entrenamiento
 y uno fijo por imagen de validación, centrados en anotaciones, más cuatro
 recortes de fondo (sin píxeles anotados) por imagen de entrenamiento y uno por
@@ -67,15 +103,15 @@ entrenamiento y validación.
 
 ```bash
 python -m pip install ultralytics shapely
-python train_yolo.py yolo --epochs 10
-python train_yolo.py yolo_recortes --epochs 10
+python -m scripts.yolo.train_yolo yolo --epochs 10
+python -m scripts.yolo.train_yolo yolo_recortes --epochs 10
 ```
 
 En una GPU NVIDIA conviene un lote grande y más épocas; con parada temprana
 tarda unos minutos:
 
 ```bash
-python train_yolo.py yolo_recortes --epochs 150 --device 0 --batch 32 --workers 8 --cache ram --patience 40
+python -m scripts.yolo.train_yolo yolo_recortes --epochs 150 --device 0 --batch 32 --workers 8 --cache ram --patience 40
 ```
 
 Se puede añadir `--device cpu`, `--device mps`, `--device 0` (NVIDIA) o `--solo-preparar`.
@@ -91,7 +127,7 @@ se comparan directamente los mAP de imágenes completas y recortes.
 ## Predicción con U-Net
 
 ```bash
-python predict_subset.py
+python -m scripts.segmentacion.predict_subset
 ```
 
 Usa `models/unet.py` y los pesos `results/unet/best_unet.pt`. Procesa las primeras
@@ -142,9 +178,9 @@ instalados en el equipo NVIDIA. Desde la raíz del repositorio:
 ```bash
 git pull
 python -m pip install -r requirements-yolo.txt
-python review_yolo.py restore annotations/yolo_revision_20 --images vt/images --output data/revision_instancias_20_compartida
-python review_yolo.py check data/revision_instancias_20_compartida
-python train_yolo.py yolo --review-dir data/revision_instancias_20_compartida --split-by-image --epochs 50 --device 0 --batch 4 --workers 4 --cache ram --imgsz 1024 --patience 10
+python -m scripts.yolo.review_yolo restore annotations/yolo_revision_20 --images vt/images --output data/revision_instancias_20_compartida
+python -m scripts.yolo.review_yolo check data/revision_instancias_20_compartida
+python -m scripts.yolo.train_yolo yolo --review-dir data/revision_instancias_20_compartida --split-by-image --epochs 50 --device 0 --batch 4 --workers 4 --cache ram --imgsz 1024 --patience 10
 ```
 
 `restore` copia las 20 imágenes originales y las etiquetas corregidas a un lote
@@ -162,7 +198,7 @@ máscaras mayores al 25 % del recorte y puede omitir estructuras legítimas.
 ### Revisar las instancias antes del nuevo entrenamiento
 
 ```bash
-python review_yolo.py prepare --limit 20 --output data/revision_instancias_20
+python -m scripts.yolo.review_yolo prepare --limit 20 --output data/revision_instancias_20
 ```
 
 Esto copia 20 imágenes de `vt`, sus polígonos en JSON compatible con LabelMe,
@@ -189,9 +225,9 @@ particiones todavía no garantizan independencia biológica.
    de que haya suficientes ejemplos para un modelo confiable.
 
 ```bash
-python review_yolo.py check data/revision_instancias_20
-python review_yolo.py build data/revision_instancias_20
-python train_yolo.py yolo --review-dir data/revision_instancias_20 --epochs 50 --device 0 --batch 4 --workers 4 --cache ram --imgsz 1024 --patience 10
+python -m scripts.yolo.review_yolo check data/revision_instancias_20
+python -m scripts.yolo.review_yolo build data/revision_instancias_20
+python -m scripts.yolo.train_yolo yolo --review-dir data/revision_instancias_20 --epochs 50 --device 0 --batch 4 --workers 4 --cache ram --imgsz 1024 --patience 10
 ```
 
 Si no existe correspondencia con cultivos, placas o experimentos, se puede
@@ -206,8 +242,8 @@ se guarda en `data/revision_instancias_20/particion.json` y en `revision.csv`. N
 permite afirmar generalización a cultivos independientes. Para este piloto:
 
 ```bash
-python train_yolo.py yolo --review-dir data/revision_instancias_20 --split-by-image --solo-preparar
-python train_yolo.py yolo --review-dir data/revision_instancias_20 --split-by-image --epochs 50 --device 0 --batch 4 --workers 4 --cache ram --imgsz 1024 --patience 10
+python -m scripts.yolo.train_yolo yolo --review-dir data/revision_instancias_20 --split-by-image --solo-preparar
+python -m scripts.yolo.train_yolo yolo --review-dir data/revision_instancias_20 --split-by-image --epochs 50 --device 0 --batch 4 --workers 4 --cache ram --imgsz 1024 --patience 10
 ```
 
 El ejemplo parte de los pesos iniciales de COCO (`models/weights/yolo11n-seg.pt`).
@@ -257,7 +293,7 @@ sus resultados no certifican la precisión del conteo.
 Con los pesos actuales, o pasando los del nuevo entrenamiento mediante `--weights`:
 
 ```bash
-python predict_yolo.py --device 0 --batch 8 --cache ram --limit 20 --output results/yolo_counts/revision_20
+python -m scripts.yolo.predict_yolo --device 0 --batch 8 --cache ram --limit 20 --output results/yolo_counts/revision_20
 ```
 
 Elige una muestra reproducible con semilla 42. Procesa recortes nativos de 512 con
@@ -301,24 +337,44 @@ El tamaño de los PNG en disco no equivale al consumo de RAM. `--cache none` per
 leer una imagen cada vez si se prefiere ahorrar memoria.
 
 ```bash
-python predict_yolo.py --limit 0 --estimate-memory
+python -m scripts.yolo.predict_yolo --limit 0 --estimate-memory
 ```
 
 Después de revisar el piloto, el mismo flujo puede recorrer todo el subset:
 
 ```bash
-python predict_yolo.py --device 0 --batch 8 --cache ram --limit 0 --output results/yolo_counts/subset_completo
+python -m scripts.yolo.predict_yolo --device 0 --batch 8 --cache ram --limit 0 --output results/yolo_counts/subset_completo
 ```
 
 Una ejecución interrumpida se continúa con los mismos parámetros y `--resume`:
 
 ```bash
-python predict_yolo.py --device 0 --batch 4 --cache ram --limit 0 --output results/yolo_counts/subset_completo --resume
+python -m scripts.yolo.predict_yolo --device 0 --batch 4 --cache ram --limit 0 --output results/yolo_counts/subset_completo --resume
 ```
 
 Se puede cambiar el lote o el dispositivo al reanudar; los pesos, imágenes y parámetros
 de conteo deben coincidir. Los resultados completos se reutilizan y los incompletos
 se conservan en otra carpeta antes de repetirlos. El CSV manual existente se conserva.
+
+### Promedio sin ceros y comparación con las otras redes
+
+```bash
+python -m scripts.segmentacion.count_cnn
+python -m scripts.summarize_counts results/yolo_counts/subset_completo results/cnn_counts/*
+```
+
+`summarize_counts.py` reporta aparte las imágenes sin miotubos y calcula el
+promedio y la mediana solo sobre las imágenes con al menos uno; guarda
+`resumen.json` en cada carpeta. `predict_yolo.py` escribe el mismo resumen al
+terminar. Un cero indica que el modelo no detectó nada, no que el campo esté vacío.
+
+`count_cnn.py` recorre el subset con `encoder_decoder`, `unet` y `unet_residual`
+(mismos recortes y umbral que `predict_subset.py`) y cuenta las regiones
+conectadas de cada máscara con al menos 578 px, el percentil 1 del área de los
+polígonos anotados. Estas redes marcan píxeles, no individuos: miotubos que se
+tocan cuentan como uno, y las células sueltas o el borde del pozo que la red
+marque también cuentan. Guarda `results/cnn_counts/<modelo>/conteos.csv` y vistas
+de revisión de las mismas 20 imágenes del piloto de YOLO.
 
 ### Medir el error del conteo
 
@@ -326,7 +382,7 @@ Revisa las imágenes originales y las vistas con IDs, completa `conteo_manual.cs
 y ejecuta:
 
 ```bash
-python evaluate_yolo_counts.py results/yolo_counts/revision_20
+python -m scripts.yolo.evaluate_yolo_counts results/yolo_counts/revision_20
 python -m unittest discover -s tests -v
 ```
 

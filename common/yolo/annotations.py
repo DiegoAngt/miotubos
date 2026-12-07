@@ -25,8 +25,8 @@ def leer_instancias(ruta, ancho, alto):
     instancias, huecos = [], []
     for numero, forma in enumerate(anotacion["shapes"], 1):
         etiqueta = forma.get("label")
-        if etiqueta not in {"miotubo", "hueco"} or forma.get("shape_type") != "polygon":
-            raise ValueError(f"Forma {numero} en {ruta.name}: usa polígonos miotubo o hueco.")
+        if etiqueta not in {"miotubo", "tejido", "hueco"} or forma.get("shape_type") != "polygon":
+            raise ValueError(f"Forma {numero} en {ruta.name}: usa polígonos miotubo, tejido o hueco.")
         if forma.get("group_id") is not None:
             raise ValueError(f"Forma {numero} en {ruta.name}: conserva group_id vacío.")
         coords = np.asarray(forma["points"], dtype=float)
@@ -37,13 +37,15 @@ def leer_instancias(ruta, ancho, alto):
         poligono = Polygon(coords)
         if not poligono.is_valid or poligono.area <= 0:
             raise ValueError(f"Polígono vacío o con cruces en {ruta.name}, forma {numero}.")
-        datos = {"forma": numero, "puntos": coords, "geometria": poligono, "huecos": []}
-        (instancias if etiqueta == "miotubo" else huecos).append(datos)
+        # tejido: capa de células sin individuos distinguibles; se segmenta pero no se cuenta.
+        datos = {"forma": numero, "puntos": coords, "geometria": poligono, "huecos": [],
+                 "clase": 1 if etiqueta == "tejido" else 0}
+        (huecos if etiqueta == "hueco" else instancias).append(datos)
     for hueco in huecos:
         padres = [i for i in instancias if i["geometria"].covers(hueco["geometria"])]
         if len(padres) != 1:
             raise ValueError(
-                f"Hueco {hueco['forma']} en {ruta.name}: debe quedar dentro de exactamente un miotubo "
+                f"Hueco {hueco['forma']} en {ruta.name}: debe quedar dentro de exactamente un miotubo o tejido "
                 f"(se encontraron {len(padres)}).")
         padres[0]["huecos"].append(hueco["puntos"])
     return instancias
@@ -107,5 +109,10 @@ def etiquetas_anotacion(ruta, ancho, alto):
             except ValueError as error:
                 raise ValueError(f"{ruta.name}, forma {instancia['forma']}: {error}") from error
         normalizadas = puntos / [ancho, alto]
-        lineas.append("0 " + " ".join(f"{v:.12g}" for v in normalizadas.flat))
-    return lineas, {"instancias": len(instancias), "huecos": sum(len(i["huecos"]) for i in instancias)}
+        lineas.append(f"{instancia['clase']} " + " ".join(f"{v:.12g}" for v in normalizadas.flat))
+    resumen = {"instancias": sum(i["clase"] == 0 for i in instancias),
+               "huecos": sum(len(i["huecos"]) for i in instancias)}
+    tejido = sum(i["clase"] == 1 for i in instancias)
+    if tejido:
+        resumen["tejido"] = tejido
+    return lineas, resumen

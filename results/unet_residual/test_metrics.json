@@ -1,0 +1,17 @@
+{
+  "modelo": "unet_residual",
+  "umbral": 0.7,
+  "epoca": 67,
+  "imagenes_val": 42,
+  "imagenes_test": 37,
+  "val": {
+    "dice": 0.6191729900605055,
+    "precision": 0.5647008063244041,
+    "sensibilidad": 0.6852761120451413
+  },
+  "test": {
+    "dice": 0.5507796549453369,
+    "precision": 0.5285140113039819,
+    "sensibilidad": 0.5750038585285353
+  }
+}

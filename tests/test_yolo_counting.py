@@ -127,6 +127,32 @@ class RecortesTest(unittest.TestCase):
         self.assertEqual(salida[0]["geometria"].bounds,(300,200,450,260))
         self.assertFalse(salida[0]["toca_borde"])
 
+    def test_tejido_se_predice_siempre_y_no_se_descarta_por_grande(self):
+        import torch
+        from ultralytics.engine.results import Results
+        nombres={0:"miotubo",1:"tejido"}
+        class Modelo:
+            names=nombres
+            def predict(self,fotos,**kwargs):
+                self_test.assertEqual(kwargs["classes"],[0,1])
+                self_test.assertEqual(kwargs["imgsz"],256)
+                foto=fotos[0]
+                capa=np.zeros(foto.shape[:2],dtype=np.uint8); capa[0:400,0:400]=1
+                tubo=np.zeros_like(capa); tubo[450:470,100:300]=1
+                enorme=np.zeros_like(capa); enorme[:,:]=1
+                return [Results(foto,path="a.png",names=nombres,
+                    boxes=torch.tensor([[0,0,400,400,.9,1],[100,450,300,470,.8,0],[0,0,512,512,.7,0]]),
+                    masks=torch.from_numpy(np.stack([capa,tubo,enorme])))]
+        self_test=self
+        imagen=np.zeros((512,512,3),dtype=np.uint8)
+        salida,stats=predecir_instancias(Modelo(),imagen,device="cpu",imgsz=256)
+        # La capa cubre más de area_maxima y se conserva; el miotubo enorme no.
+        self.assertEqual([i["clase"] for i in salida],[0,1])
+        self.assertEqual(stats["mascaras_descartadas"],1)
+        with tempfile.TemporaryDirectory() as temp:
+            registros=exportar_instancias(salida,imagen,Path(temp)/"salida")
+        self.assertEqual([r["clase"] for r in registros],[1,0])
+
 
 class ConteosTest(unittest.TestCase):
     def test_no_evalua_sin_revision_manual(self):

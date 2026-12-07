@@ -183,7 +183,9 @@ def compilar_revision(carpeta, *, particion_por_imagen=False):
         (salida/"labels"/split/f"{imagen.stem}.txt").write_text("\n".join(lineas)+("\n" if lineas else ""))
     # Sin path absoluto: la carpeta se puede copiar a Windows o Linux con CUDA.
     yaml = salida/"miotubos.yaml"
-    yaml.write_text("train: images/train\nval: images/val\ntest: images/test\nnames:\n  0: miotubo\n")
+    hay_tejido = any(l.startswith("1 ") for _,_,lineas,_,_ in listos for l in lineas)
+    yaml.write_text("train: images/train\nval: images/val\ntest: images/test\nnames:\n  0: miotubo\n"
+                    + ("  1: tejido\n" if hay_tejido else ""))
     protocolo = {
         "anotaciones_completas":True, "criterio_borde":"contar todos los visibles y marcar los del borde",
         "criterio_instancia":"Cada polígono miotubo cuenta como un individuo, incluidas sus ramificaciones.",

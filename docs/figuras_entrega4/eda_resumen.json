@@ -1,0 +1,80 @@
+{
+  "imagenes": 306,
+  "tamanos": {
+    "2592x1944": 306
+  },
+  "modos": {
+    "L": 306
+  },
+  "intensidad_minima": 0,
+  "intensidad_maxima": 255,
+  "brillo_medio_por_imagen": {
+    "minimo": 98.55,
+    "mediana": 154.32,
+    "media": 152.56,
+    "maximo": 165.36
+  },
+  "desviacion_por_imagen": {
+    "minimo": 26.63,
+    "mediana": 33.2,
+    "media": 34.59,
+    "maximo": 60.96
+  },
+  "excluidas": {
+    "Máscara sin anotaciones": 34,
+    "Etiqueta inválida": 28,
+    "Polígono mayor al 70 %": 1
+  },
+  "utiles": 243,
+  "anotado_por_imagen": {
+    "minimo": 0.04,
+    "mediana": 0.96,
+    "media": 1.7,
+    "maximo": 47.03
+  },
+  "poligonos_por_imagen": {
+    "minimo": 1.0,
+    "mediana": 7.0,
+    "media": 7.8,
+    "maximo": 34.0
+  },
+  "poligonos_total": 1896,
+  "copias_exactas": {
+    "conjuntos": 11,
+    "imagenes": 23
+  },
+  "copias_repartidas_entre_partes": 0,
+  "grupos": {
+    "total": 64,
+    "de_una_imagen": 32,
+    "mayor": 25,
+    "imagenes_cell": 44
+  },
+  "particion": {
+    "train": {
+      "imagenes": 164,
+      "grupos": 37,
+      "poligonos": 1231,
+      "anotado_medio": 1.81,
+      "brillo_medio": 152.7
+    },
+    "val": {
+      "imagenes": 42,
+      "grupos": 15,
+      "poligonos": 287,
+      "anotado_medio": 1.01,
+      "brillo_medio": 153.3
+    },
+    "test": {
+      "imagenes": 37,
+      "grupos": 12,
+      "poligonos": 378,
+      "anotado_medio": 2.03,
+      "brillo_medio": 150.9
+    }
+  },
+  "anotado_en_recortes": {
+    "val": 12.9,
+    "test": 13.9
+  }
+}

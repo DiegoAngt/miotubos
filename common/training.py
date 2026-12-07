@@ -62,6 +62,27 @@ def evaluar(modelo, cargador, umbrales, device):
     return resultados, minimo, maximo, positivos
 
 
+def metricas(modelo, cargador, umbral, device):
+    """Dice, precisión y sensibilidad por píxel con un solo umbral."""
+    tp = fp = fn = 0
+    with torch.no_grad():
+        for x, y, validos in cargador:
+            pred = (torch.sigmoid(modelo(x.to(device))).cpu() >= umbral)
+            objetivo, region = y == 1, validos == 1
+            tp += int((pred & objetivo & region).sum())
+            fp += int((pred & ~objetivo & region).sum())
+            fn += int((~pred & objetivo & region).sum())
+    return metricas_de_conteos(tp, fp, fn)
+
+
+def metricas_de_conteos(tp, fp, fn):
+    return {
+        "dice": 2 * tp / max(2 * tp + fp + fn, 1),
+        "precision": tp / max(tp + fp, 1),
+        "sensibilidad": tp / max(tp + fn, 1),
+    }
+
+
 def guardar(modelo, ruta, epoca, dice):
     pesos = {k: v.detach().cpu().clone() for k, v in modelo.state_dict().items()}
     torch.save(
@@ -72,24 +93,24 @@ def guardar(modelo, ruta, epoca, dice):
     )
 
 
-def entrenar(modelo, nombre, train, val, salida, device):
+def entrenar(modelo, nombre, train, val, salida, device, epocas=EPOCAS, batch=BATCH, workers=0):
     """Entrena el modelo y deja historial, diagnóstico y pesos en `salida`."""
     optimizador = torch.optim.Adam(modelo.parameters(), lr=0.001)
     perdida = crear_perdida(device)
 
     cargador_train = DataLoader(
-        Miotubos(train, entrenamiento=True), batch_size=BATCH,
-        shuffle=True, num_workers=0,
+        Miotubos(train, entrenamiento=True), batch_size=batch,
+        shuffle=True, num_workers=workers,
     )
     cargador_val = DataLoader(
-        Miotubos(val), batch_size=BATCH, shuffle=False, num_workers=0,
+        Miotubos(val), batch_size=batch, shuffle=False, num_workers=workers,
     )
     print("Validación en recortes fijos centrados en anotaciones.", flush=True)
     print("El fondo sin anotación se trata como negativo provisional.", flush=True)
     mejor_dice = -1.0
     historial = []
 
-    for epoca in range(EPOCAS):
+    for epoca in range(epocas):
         modelo.train()
         perdida_total = 0.0
         for x, y, validos in cargador_train:
@@ -106,9 +127,15 @@ def entrenar(modelo, nombre, train, val, salida, device):
         resultados, _, _, _ = evaluar(modelo, cargador_val, [0.5], device)
         dice = resultados[0][2]
         promedio = perdida_total / len(cargador_train.dataset)
-        historial.append((epoca + 1, promedio, dice))
+        perdida_val = 0.0
+        with torch.no_grad():
+            for x, y, validos in cargador_val:
+                x, y, validos = x.to(device), y.to(device), validos.to(device)
+                perdida_val += perdida(modelo(x), y, validos).item() * x.size(0)
+        perdida_val /= len(cargador_val.dataset)
+        historial.append((epoca + 1, promedio, perdida_val, dice))
         print(
-            f"Época {epoca + 1}/{EPOCAS} | Loss: {promedio:.4f} | "
+            f"Época {epoca + 1}/{epocas} | Loss: {promedio:.4f} | Loss val: {perdida_val:.4f} | "
             f"Dice en recortes contra anotaciones: {dice:.4f}", flush=True,
         )
         if dice > mejor_dice:
@@ -118,7 +145,7 @@ def entrenar(modelo, nombre, train, val, salida, device):
         with (salida / "history.csv").open("w", newline="") as archivo:
             escritor = csv.writer(archivo)
             escritor.writerow(
-                ["epoca", "loss_train", "dice_val_recortes_anotaciones"]
+                ["epoca", "loss_train", "loss_val", "dice_val_recortes_anotaciones"]
             )
             escritor.writerows(historial)
 
